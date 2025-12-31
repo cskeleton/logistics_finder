@@ -8,3 +8,7 @@ __pycache__
 Dockerfile
 docker-compose.yml
 .db
+venv
+.vscode
+.cursorindexingignore
+.specstory

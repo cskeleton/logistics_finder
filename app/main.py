@@ -6,8 +6,19 @@ import pandas as pd
 from typing import List, Optional
 import os
 from io import BytesIO
+from datetime import date
+from pathlib import Path
+from dotenv import load_dotenv
 from . import database
-from .services import excel_service, price_service
+from .services import excel_service, price_service, statistics_service
+
+# 加载 .env 文件
+# 优先从项目根目录(/app/.env)加载（Docker 环境），如果不存在则从 app 目录加载（本地开发）
+project_root = Path(__file__).resolve().parent.parent
+env_file = project_root / ".env"
+if not env_file.exists():
+    env_file = Path(__file__).resolve().parent / ".env"
+load_dotenv(env_file)
 
 # 初始化数据库
 database.init_db()
@@ -106,6 +117,60 @@ async def search(location: str, goods_type: Optional[str] = None):
         return await price_service.search_prices(location, goods_type)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+@app.get("/statistics", response_class=HTMLResponse)
+async def statistics_page(request: Request):
+    """统计页面"""
+    return templates.TemplateResponse("statistics.html", {"request": request})
+
+@app.get("/api/statistics/filters")
+async def get_statistics_filters():
+    """获取统计页面的筛选选项"""
+    try:
+        provinces = await statistics_service.get_available_provinces()
+        goods_types = await statistics_service.get_available_goods_types()
+        date_range = await statistics_service.get_date_range()
+        return {
+            "provinces": provinces,
+            "goods_types": goods_types,
+            "date_range": date_range
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/statistics/cities")
+async def get_cities(province: str):
+    """根据省份获取城市列表"""
+    try:
+        cities = await statistics_service.get_cities_by_province(province)
+        return {"cities": cities}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/statistics/data")
+async def get_statistics_data(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    province: Optional[str] = None,
+    city: Optional[str] = None,
+    goods_type: Optional[str] = None
+):
+    """获取统计数据"""
+    try:
+        # 转换日期格式
+        start = date.fromisoformat(start_date) if start_date else None
+        end = date.fromisoformat(end_date) if end_date else None
+
+        data = await statistics_service.get_statistics(
+            start_date=start,
+            end_date=end,
+            province=province if province else None,
+            city=city if city else None,
+            goods_type=goods_type if goods_type else None
+        )
+        return data
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
