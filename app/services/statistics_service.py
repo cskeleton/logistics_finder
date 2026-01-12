@@ -86,12 +86,56 @@ async def get_date_range() -> Dict[str, Any]:
         }
 
 
+def _build_goods_type_condition(goods_type: str):
+    """
+    为单个货物类型构建匹配条件
+    
+    Args:
+        goods_type: 货物类型名称
+        
+    Returns:
+        SQLAlchemy条件对象
+    """
+    if goods_type == "全电动":
+        # "全电动"需要匹配包含"全电动"或"电动"的记录，但要排除"半电动"
+        # 匹配：包含"全电动" 或 (包含"电动"但不包含"半电动")
+        return or_(
+            database.ShipmentItem.goods_type.like('%全电动%'),
+            and_(
+                database.ShipmentItem.goods_type.like('%电动%'),
+                ~database.ShipmentItem.goods_type.like('%半电动%')
+            )
+        )
+    elif goods_type == "other":
+        # "其他"类型：排除所有标准类型
+        standard_types = ["全电动", "配重", "前移", "大金刚", "小金刚", "半电动"]
+        other_conditions = []
+        for std_type in standard_types:
+            if std_type == "全电动":
+                # 排除"全电动"：包含"全电动" 或 (包含"电动"但不包含"半电动")
+                other_conditions.append(database.ShipmentItem.goods_type.like('%全电动%'))
+                other_conditions.append(
+                    and_(
+                        database.ShipmentItem.goods_type.like('%电动%'),
+                        ~database.ShipmentItem.goods_type.like('%半电动%')
+                    )
+                )
+            else:
+                other_conditions.append(database.ShipmentItem.goods_type.like(f'%{std_type}%'))
+        if other_conditions:
+            return ~or_(*other_conditions)
+        return None
+    else:
+        # 其他标准类型：直接模糊匹配
+        return database.ShipmentItem.goods_type.like(f'%{goods_type}%')
+
+
 async def get_statistics(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
     province: Optional[str] = None,
     city: Optional[str] = None,
-    goods_type: Optional[str] = None
+    goods_type: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
     获取统计数据
@@ -101,7 +145,7 @@ async def get_statistics(
         end_date: 结束日期
         province: 省份筛选
         city: 城市筛选
-        goods_type: 货物类型筛选（使用标准类型名称）
+        goods_type: 货物类型筛选（使用标准类型名称），支持多个类型
 
     Returns:
         包含各类统计数据的字典
@@ -119,31 +163,16 @@ async def get_statistics(
         if city:
             conditions.append(database.Shipment.city == city)
 
-        # 货物类型筛选：使用模糊匹配来支持归一化
-        # 例如：选择"全电动"时，匹配包含"全电动"或"电动"的货物类型
-        if goods_type and goods_type != "other":
-            # 根据标准类型生成匹配关键词
-            if goods_type == "全电动":
-                type_conditions = [
-                    database.ShipmentItem.goods_type.like('%全电动%'),
-                    database.ShipmentItem.goods_type.like('%电动%')
-                ]
+        # 货物类型筛选：支持多个类型，使用OR组合
+        if goods_type:
+            type_conditions = []
+            for gt in goods_type:
+                condition = _build_goods_type_condition(gt)
+                if condition is not None:
+                    type_conditions.append(condition)
+            if type_conditions:
+                # 多个类型之间使用OR连接
                 conditions.append(or_(*type_conditions))
-            else:
-                conditions.append(database.ShipmentItem.goods_type.like(f'%{goods_type}%'))
-        elif goods_type == "other":
-            # "其他"类型：排除所有标准类型
-            standard_types = ["全电动", "配重", "前移", "大金刚", "小金刚", "半电动"]
-            other_conditions = []
-            for std_type in standard_types:
-                if std_type == "全电动":
-                    other_conditions.append(database.ShipmentItem.goods_type.like('%全电动%'))
-                    other_conditions.append(database.ShipmentItem.goods_type.like('%电动%'))
-                else:
-                    other_conditions.append(database.ShipmentItem.goods_type.like(f'%{std_type}%'))
-            # 使用 NOT 排除标准类型
-            if other_conditions:
-                conditions.append(~or_(*other_conditions))
 
         # 关联 shipment_items 表进行查询
         base_query = select(database.Shipment).join(
@@ -205,7 +234,14 @@ async def get_statistics(
             if city:
                 province_query = province_query.where(database.Shipment.city == city)
             if goods_type:
-                province_query = province_query.where(database.ShipmentItem.goods_type == goods_type)
+                # 支持多个货物类型筛选
+                type_conditions = []
+                for gt in goods_type:
+                    condition = _build_goods_type_condition(gt)
+                    if condition is not None:
+                        type_conditions.append(condition)
+                if type_conditions:
+                    province_query = province_query.where(or_(*type_conditions))
             province_query = province_query.group_by(database.Shipment.province).order_by(
                 func.count(func.distinct(database.Shipment.id)).desc()
             )
@@ -240,7 +276,14 @@ async def get_statistics(
             if city:
                 city_query = city_query.where(database.Shipment.city == city)
             if goods_type:
-                city_query = city_query.where(database.ShipmentItem.goods_type == goods_type)
+                # 支持多个货物类型筛选
+                type_conditions = []
+                for gt in goods_type:
+                    condition = _build_goods_type_condition(gt)
+                    if condition is not None:
+                        type_conditions.append(condition)
+                if type_conditions:
+                    city_query = city_query.where(or_(*type_conditions))
             city_query = city_query.group_by(database.Shipment.city).order_by(
                 func.count(func.distinct(database.Shipment.id)).desc()
             )

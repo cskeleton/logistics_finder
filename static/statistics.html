@@ -67,11 +67,89 @@
         margin-bottom: 5px;
       }
       .filter-group select,
-      .filter-group input {
+      .filter-group input[type="date"],
+      .filter-group input[type="text"]:not(#goods-type-search) {
         padding: 8px 12px;
         border: 1px solid #ddd;
         border-radius: 4px;
         font-size: 0.95rem;
+      }
+      .multi-select-container {
+        position: relative;
+        width: 100%;
+      }
+      .multi-select-input-wrapper {
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        padding: 4px 8px;
+        min-height: 40px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+        background-color: white;
+        cursor: text;
+      }
+      #goods-type-search {
+        border: none;
+        outline: none;
+        flex: 1;
+        min-width: 150px;
+        padding: 4px;
+        font-size: 0.95rem;
+      }
+      .selected-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .selected-tag {
+        background-color: #0d6efd;
+        color: white;
+        padding: 4px 8px;
+        border-radius: 4px;
+        font-size: 0.85rem;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .selected-tag .remove-tag {
+        cursor: pointer;
+        font-weight: bold;
+        font-size: 1.1rem;
+        line-height: 1;
+      }
+      .selected-tag .remove-tag:hover {
+        opacity: 0.8;
+      }
+      .multi-select-dropdown {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        background-color: white;
+        border: 1px solid #ddd;
+        border-top: none;
+        border-radius: 0 0 4px 4px;
+        max-height: 200px;
+        overflow-y: auto;
+        z-index: 1000;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+      }
+      .multi-select-option {
+        padding: 8px 12px;
+        cursor: pointer;
+        transition: background-color 0.2s;
+      }
+      .multi-select-option:hover {
+        background-color: #f0f0f0;
+      }
+      .multi-select-option.selected {
+        background-color: #e7f3ff;
+        color: #0d6efd;
+      }
+      .multi-select-option.hidden {
+        display: none;
       }
       .filter-actions {
         display: flex;
@@ -239,11 +317,17 @@
               <option value="">全部城市</option>
             </select>
           </div>
-          <div class="filter-group">
-            <label>货物类型</label>
-            <select id="goods-type">
-              <option value="">全部类型</option>
-            </select>
+          <div class="filter-group" style="grid-column: span 2;">
+            <label>货物类型（可多选）</label>
+            <div class="multi-select-container">
+              <div class="multi-select-input-wrapper">
+                <input type="text" id="goods-type-search" placeholder="搜索或选择货物类型..." autocomplete="off" />
+                <div class="selected-tags" id="selected-goods-tags"></div>
+              </div>
+              <div class="multi-select-dropdown" id="goods-type-dropdown" style="display: none;">
+                <!-- 选项将通过JavaScript动态生成 -->
+              </div>
+            </div>
           </div>
         </div>
         <div class="filter-actions">
@@ -350,6 +434,7 @@
       let goodsChart = null;
       let trendChart = null;
       let allFilters = {};
+      let selectedGoodsTypes = new Set(); // 存储选中的货物类型
 
       // 初始化
       async function init() {
@@ -357,13 +442,11 @@
           const response = await fetch("/api/statistics/filters");
           allFilters = await response.json();
 
-          // 设置日期范围
-          if (allFilters.date_range.min_date) {
-            document.getElementById("start-date").value = allFilters.date_range.min_date;
-          }
-          if (allFilters.date_range.max_date) {
-            document.getElementById("end-date").value = allFilters.date_range.max_date;
-          }
+          // 设置默认日期范围：从2023年1月1日起，结束时间为今天
+          const today = new Date();
+          const todayStr = today.toISOString().split('T')[0];
+          document.getElementById("start-date").value = "2023-01-01";
+          document.getElementById("end-date").value = todayStr;
 
           // 填充省份下拉框
           const provinceSelect = document.getElementById("province");
@@ -374,25 +457,112 @@
             provinceSelect.appendChild(option);
           });
 
-          // 填充货物类型下拉框（使用固定列表）
-          const goodsSelect = document.getElementById("goods-type");
-          GOODS_TYPES.forEach((type) => {
-            const option = document.createElement("option");
-            option.value = type;
-            option.textContent = type;
-            goodsSelect.appendChild(option);
-          });
-          // 添加"其他"选项
-          const otherOption = document.createElement("option");
-          otherOption.value = "other";
-          otherOption.textContent = "其他";
-          goodsSelect.appendChild(otherOption);
+          // 初始化多选下拉框
+          initMultiSelect();
 
           // 加载初始数据
           await loadData();
         } catch (error) {
           console.error("初始化失败:", error);
         }
+      }
+
+      // 初始化多选下拉框
+      function initMultiSelect() {
+        const dropdown = document.getElementById("goods-type-dropdown");
+        const searchInput = document.getElementById("goods-type-search");
+        const tagsContainer = document.getElementById("selected-goods-tags");
+        
+        // 创建所有选项
+        const allOptions = [...GOODS_TYPES, "其他"];
+        allOptions.forEach((type) => {
+          const option = document.createElement("div");
+          option.className = "multi-select-option";
+          option.dataset.value = type;
+          option.textContent = type;
+          option.addEventListener("click", function() {
+            toggleGoodsType(type);
+          });
+          dropdown.appendChild(option);
+        });
+
+        // 搜索功能
+        searchInput.addEventListener("input", function() {
+          filterOptions(this.value);
+        });
+
+        // 点击外部关闭下拉框
+        document.addEventListener("click", function(e) {
+          if (!e.target.closest(".multi-select-container")) {
+            dropdown.style.display = "none";
+          }
+        });
+
+        // 点击输入框显示下拉框
+        searchInput.addEventListener("focus", function() {
+          dropdown.style.display = "block";
+        });
+
+        // 更新已选标签显示
+        updateSelectedTags();
+      }
+
+      // 切换货物类型选择
+      function toggleGoodsType(type) {
+        if (selectedGoodsTypes.has(type)) {
+          selectedGoodsTypes.delete(type);
+        } else {
+          selectedGoodsTypes.add(type);
+        }
+        updateSelectedTags();
+        updateOptionsDisplay();
+        // 清空搜索框
+        document.getElementById("goods-type-search").value = "";
+        filterOptions("");
+      }
+
+      // 更新已选标签显示
+      function updateSelectedTags() {
+        const tagsContainer = document.getElementById("selected-goods-tags");
+        tagsContainer.innerHTML = "";
+        selectedGoodsTypes.forEach((type) => {
+          const tag = document.createElement("span");
+          tag.className = "selected-tag";
+          tag.innerHTML = `${type} <span class="remove-tag" data-value="${type}">×</span>`;
+          tag.querySelector(".remove-tag").addEventListener("click", function(e) {
+            e.stopPropagation();
+            selectedGoodsTypes.delete(type);
+            updateSelectedTags();
+            updateOptionsDisplay();
+          });
+          tagsContainer.appendChild(tag);
+        });
+      }
+
+      // 更新选项显示状态
+      function updateOptionsDisplay() {
+        const options = document.querySelectorAll(".multi-select-option");
+        options.forEach((option) => {
+          if (selectedGoodsTypes.has(option.dataset.value)) {
+            option.classList.add("selected");
+          } else {
+            option.classList.remove("selected");
+          }
+        });
+      }
+
+      // 过滤选项
+      function filterOptions(searchText) {
+        const options = document.querySelectorAll(".multi-select-option");
+        const lowerSearch = searchText.toLowerCase();
+        options.forEach((option) => {
+          const text = option.textContent.toLowerCase();
+          if (text.includes(lowerSearch)) {
+            option.classList.remove("hidden");
+          } else {
+            option.classList.add("hidden");
+          }
+        });
       }
 
       // 省份变化时更新城市列表
@@ -428,17 +598,26 @@
         const endDate = document.getElementById("end-date").value;
         const province = document.getElementById("province").value || null;
         const city = document.getElementById("city").value || null;
-        const goodsType = document.getElementById("goods-type").value || null;
+        // 获取所有选中的货物类型
+        const goodsTypes = selectedGoodsTypes.size > 0 ? Array.from(selectedGoodsTypes) : null;
+
+        // 调试：输出选中的货物类型
+        console.log("选中的货物类型:", goodsTypes);
 
         const params = new URLSearchParams();
         if (startDate) params.append("start_date", startDate);
         if (endDate) params.append("end_date", endDate);
         if (province) params.append("province", province);
         if (city) params.append("city", city);
-        if (goodsType) params.append("goods_type", goodsType);
+        if (goodsTypes && goodsTypes.length > 0) {
+          goodsTypes.forEach(type => params.append("goods_type", type));
+        }
+
+        const url = `/api/statistics/data?${params.toString()}`;
+        console.log("请求URL:", url);
 
         try {
-          const response = await fetch(`/api/statistics/data?${params.toString()}`);
+          const response = await fetch(url);
           const data = await response.json();
 
           updateSummary(data.summary);
@@ -526,7 +705,7 @@
           }
         });
 
-        // 趋势图
+        // 趋势图（只显示发货量）
         if (data.date_trend.length > 0) {
           const trendCtx = document.getElementById("trendChart").getContext("2d");
           if (trendChart) trendChart.destroy();
@@ -536,27 +715,11 @@
               labels: data.date_trend.map(d => d.date),
               datasets: [
                 {
-                  label: "运单数",
-                  data: data.date_trend.map(d => d.count),
-                  borderColor: "rgba(13, 110, 253, 1)",
-                  backgroundColor: "rgba(13, 110, 253, 0.1)",
-                  yAxisID: "y",
-                  tension: 0.3
-                },
-                {
                   label: "发货量（件）",
                   data: data.date_trend.map(d => d.quantity),
                   borderColor: "rgba(25, 135, 84, 1)",
                   backgroundColor: "rgba(25, 135, 84, 0.1)",
                   yAxisID: "y",
-                  tension: 0.3
-                },
-                {
-                  label: "平均价格",
-                  data: data.date_trend.map(d => d.avg_price),
-                  borderColor: "rgba(255, 193, 7, 1)",
-                  backgroundColor: "rgba(255, 193, 7, 0.1)",
-                  yAxisID: "y1",
                   tension: 0.3
                 }
               ]
@@ -574,13 +737,6 @@
                   display: true,
                   position: "left",
                   beginAtZero: true
-                },
-                y1: {
-                  type: "linear",
-                  display: true,
-                  position: "right",
-                  beginAtZero: true,
-                  grid: { drawOnChartArea: false }
                 }
               }
             }
@@ -632,12 +788,20 @@
 
       // 重置筛选
       function resetFilters() {
-        document.getElementById("start-date").value = allFilters.date_range.min_date || "";
-        document.getElementById("end-date").value = allFilters.date_range.max_date || "";
+        // 重置日期：从2023年1月1日起，结束时间为今天
+        const today = new Date();
+        const todayStr = today.toISOString().split('T')[0];
+        document.getElementById("start-date").value = "2023-01-01";
+        document.getElementById("end-date").value = todayStr;
         document.getElementById("province").value = "";
         document.getElementById("city").innerHTML = '<option value="">全部城市</option>';
         document.getElementById("city").disabled = true;
-        document.getElementById("goods-type").value = "";
+        // 重置多选框：取消所有选中项
+        selectedGoodsTypes.clear();
+        updateSelectedTags();
+        updateOptionsDisplay();
+        document.getElementById("goods-type-search").value = "";
+        filterOptions("");
         loadData();
       }
 

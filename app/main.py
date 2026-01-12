@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException, Request, BackgroundTasks, Form
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request, BackgroundTasks, Form, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -153,13 +153,16 @@ async def get_statistics_data(
     end_date: Optional[str] = None,
     province: Optional[str] = None,
     city: Optional[str] = None,
-    goods_type: Optional[str] = None
+    goods_type: Optional[List[str]] = Query(None)
 ):
     """获取统计数据"""
     try:
         # 转换日期格式
         start = date.fromisoformat(start_date) if start_date else None
         end = date.fromisoformat(end_date) if end_date else None
+
+        # 调试：输出接收到的参数
+        print(f"接收到的货物类型参数: {goods_type}")
 
         data = await statistics_service.get_statistics(
             start_date=start,
